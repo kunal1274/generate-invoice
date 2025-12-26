@@ -1,0 +1,60 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: invoice-postgres
+    restart: always
+    environment:
+      POSTGRES_USER: invoiceuser
+      POSTGRES_PASSWORD: invoicepass
+      POSTGRES_DB: invoice_db
+    ports:
+      - "12543:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - invoice-network
+
+  backend:
+    build:
+      context: ./apps/backend
+      dockerfile: Dockerfile
+    container_name: invoice-backend
+    restart: always
+    environment:
+      DATABASE_URL: postgresql://invoiceuser:invoicepass@postgres:5432/invoice_db
+      JWT_SECRET: your-super-secret-jwt-key-change-in-production
+      JWT_EXPIRATION: 7d
+      PORT: 12001
+      NODE_ENV: production
+    ports:
+      - "12001:12001"
+    depends_on:
+      - postgres
+    networks:
+      - invoice-network
+    volumes:
+      - ./apps/backend/uploads:/app/uploads
+
+  frontend:
+    build:
+      context: ./apps/frontend
+      dockerfile: Dockerfile
+    container_name: invoice-frontend
+    restart: always
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:12001
+    ports:
+      - "12000:12000"
+    depends_on:
+      - backend
+    networks:
+      - invoice-network
+
+volumes:
+  postgres_data:
+
+networks:
+  invoice-network:
+    driver: bridge

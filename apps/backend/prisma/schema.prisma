@@ -1,0 +1,241 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ADMIN
+  ACCOUNTS
+  VIEWER
+}
+
+enum InvoiceStatus {
+  DRAFT
+  APPROVED
+  SENT
+  PAID
+  CANCELLED
+  CREDIT_NOTE
+}
+
+enum BillingFrequency {
+  MONTHLY
+  QUARTERLY
+  YEARLY
+}
+
+enum TaxType {
+  GST
+  NON_GST
+}
+
+enum GSTType {
+  INTRA_STATE
+  INTER_STATE
+}
+
+model User {
+  id        String   @id @default(uuid())
+  email     String   @unique
+  password  String
+  name      String
+  role      UserRole @default(VIEWER)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  auditLogs AuditLog[]
+  invoices  Invoice[]
+
+  @@map("users")
+}
+
+model Customer {
+  id              String   @id @default(uuid())
+  legalName       String
+  displayName     String?
+  gstin           String?  @unique
+  pan             String?
+  billingAddress  Json
+  shippingAddress Json?
+  email           String[]
+  phone           String?
+  contactPerson   String?
+  paymentTerms    Int      @default(30)
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  contracts Contract[]
+  invoices  Invoice[]
+
+  @@map("customers")
+}
+
+model Contract {
+  id                 String           @id @default(uuid())
+  customerId         String
+  billingFrequency   BillingFrequency
+  startDate          DateTime
+  endDate            DateTime?
+  autoGenerate       Boolean          @default(true)
+  invoicePrefix      String
+  invoiceNumberStart Int              @default(1)
+  currency           String           @default("INR")
+  taxProfile         TaxType
+  gstType            GSTType?
+  templateId         String?
+  isActive           Boolean          @default(true)
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+
+  customer Customer          @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  template InvoiceTemplate?  @relation(fields: [templateId], references: [id])
+  invoices Invoice[]
+
+  @@map("contracts")
+}
+
+model InvoiceTemplate {
+  id             String   @id @default(uuid())
+  name           String
+  description    String?
+  templateType   String
+  headerConfig   Json
+  lineItemRules  Json
+  taxRules       Json
+  footerConfig   Json
+  mappingRules   Json?
+  isDefault      Boolean  @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  contracts Contract[]
+  invoices  Invoice[]
+
+  @@map("invoice_templates")
+}
+
+model Invoice {
+  id               String        @id @default(uuid())
+  invoiceNumber    String        @unique
+  customerId       String
+  contractId       String?
+  templateId       String?
+  status           InvoiceStatus @default(DRAFT)
+  invoiceDate      DateTime
+  dueDate          DateTime
+  billingPeriod    String
+  subtotal         Decimal       @db.Decimal(15, 2)
+  taxAmount        Decimal       @db.Decimal(15, 2)
+  totalAmount      Decimal       @db.Decimal(15, 2)
+  currency         String        @default("INR")
+  notes            String?
+  termsConditions  String?
+  metadata         Json?
+  pdfPath          String?
+  generatedBy      String?
+  approvedBy       String?
+  approvedAt       DateTime?
+  sentAt           DateTime?
+  paidAt           DateTime?
+  cancelledAt      DateTime?
+  cancellationNote String?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  customer     Customer           @relation(fields: [customerId], references: [id])
+  contract     Contract?          @relation(fields: [contractId], references: [id])
+  template     InvoiceTemplate?   @relation(fields: [templateId], references: [id])
+  generatedByUser User?           @relation(fields: [generatedBy], references: [id])
+  lineItems    InvoiceLineItem[]
+  payments     Payment[]
+  auditLogs    AuditLog[]
+
+  @@index([customerId])
+  @@index([invoiceDate])
+  @@index([status])
+  @@map("invoices")
+}
+
+model InvoiceLineItem {
+  id          String   @id @default(uuid())
+  invoiceId   String
+  description String
+  hsnSac      String?
+  quantity    Decimal  @db.Decimal(15, 3)
+  rate        Decimal  @db.Decimal(15, 2)
+  amount      Decimal  @db.Decimal(15, 2)
+  discount    Decimal  @default(0) @db.Decimal(15, 2)
+  discountType String? @default("FLAT")
+  taxableAmount Decimal @db.Decimal(15, 2)
+  cgst        Decimal? @db.Decimal(15, 2)
+  sgst        Decimal? @db.Decimal(15, 2)
+  igst        Decimal? @db.Decimal(15, 2)
+  cgstRate    Decimal? @db.Decimal(5, 2)
+  sgstRate    Decimal? @db.Decimal(5, 2)
+  igstRate    Decimal? @db.Decimal(5, 2)
+  totalAmount Decimal  @db.Decimal(15, 2)
+  sortOrder   Int      @default(0)
+  metadata    Json?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId])
+  @@map("invoice_line_items")
+}
+
+model Payment {
+  id              String   @id @default(uuid())
+  invoiceId       String
+  amount          Decimal  @db.Decimal(15, 2)
+  paymentDate     DateTime
+  paymentMethod   String
+  referenceNumber String?
+  notes           String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId])
+  @@map("payments")
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  userId     String?
+  invoiceId  String?
+  action     String
+  entityType String
+  entityId   String
+  changes    Json?
+  ipAddress  String?
+  userAgent  String?
+  createdAt  DateTime @default(now())
+
+  user    User?    @relation(fields: [userId], references: [id])
+  invoice Invoice? @relation(fields: [invoiceId], references: [id])
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+model ExcelMapping {
+  id          String   @id @default(uuid())
+  name        String
+  description String?
+  mappingConfig Json
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("excel_mappings")
+}
